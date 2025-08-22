@@ -1,0 +1,156 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+
+<head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Mapa de Infrações - LeafletJS (via n8n)</title>
+    <link rel="stylesheet" href="https://unpkg.com/leaflet/dist/leaflet.css" />
+    <style>
+        html,
+        body {
+            margin: 0;
+            padding: 0;
+            height: 100%;
+        }
+
+        #map {
+            width: 100%;
+            height: 100vh;
+        }
+
+        .status {
+            position: absolute;
+            bottom: 12px;
+            right: 12px;
+            z-index: 1000;
+            background: rgba(255, 255, 255, 0.95);
+            padding: 10px 14px;
+            border-radius: 10px;
+            font-family: system-ui, -apple-system, Segoe UI, Roboto, Arial, sans-serif;
+            box-shadow: 0 4px 16px rgba(0, 0, 0, 0.08);
+            max-width: 80vw;
+            pointer-events: none;
+        }
+
+        .status b {
+            color: #333;
+        }
+
+        .leaflet-popup-content b {
+            color: #d32f2f;
+        }
+    </style>
+</head>
+
+<body>
+    <div id="map"></div>
+    <div class="status" id="status">Carregando dados…</div>
+
+    <script src="https://unpkg.com/leaflet/dist/leaflet.js"></script>
+    <script>
+        const $status = document.getElementById('status');
+
+        function setStatus(msg) {
+            $status.textContent = msg;
+        }
+
+        function norm(s) {
+            return String(s || '')
+                .normalize('NFD')
+                .replace(/[\u0300-\u036f]/g, '')
+                .toLowerCase()
+                .trim();
+        }
+
+        function getVal(obj, keys) {
+            const map = {};
+            for (const k of Object.keys(obj || {})) {
+                map[norm(k)] = k;
+            }
+            for (const want of keys) {
+                const realKey = map[norm(want)];
+                if (realKey !== undefined) return obj[realKey];
+            }
+            return undefined;
+        }
+
+        function parseLatLng(posStr) {
+            if (!posStr || typeof posStr !== 'string') return null;
+            const parts = posStr.split(',').map(s => s.trim());
+            if (parts.length < 2) return null;
+            const lat = parseFloat(parts[0]);
+            const lng = parseFloat(parts[1]);
+            if (Number.isNaN(lat) || Number.isNaN(lng)) return null;
+            return [lat, lng];
+        }
+
+        const map = L.map('map');
+        L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
+            maxZoom: 19,
+            attribution: '&copy; <a href="https://www.openstreetmap.org/">OpenStreetMap</a> contributors'
+        }).addTo(map);
+        map.setView([0, 0], 2);
+
+        const pageParams = new URLSearchParams(window.location.search);
+        const endpointBase = 'https://meuenvelope-n8n.got.dev.br/webhook/events-api';
+        const endpoint = pageParams.toString()
+            ? `${endpointBase}?${pageParams.toString()}`
+            : null;
+
+        if (!endpoint) {
+            
+        } else {            
+            fetch(endpoint, { method: 'GET' })
+                .then(async (res) => {
+                    if (!res.ok) {
+                        throw new Error(`HTTP ${res.status} - ${res.statusText}`);
+                    }
+                    const json = await res.json();
+                    const arr = Array.isArray(json) ? json : (Array.isArray(json?.data) ? json.data : []);
+                    if (!Array.isArray(arr) || arr.length === 0) {
+                        setStatus('Sem dados para os parâmetros informados.');
+                        return;
+                    }
+
+                    const markers = [];
+                    let firstCenter = null;
+
+                    arr.forEach((item, idx) => {
+                        const posStr = getVal(item, ['coordinate']);
+                        const coords = parseLatLng(posStr);
+                        if (!coords) return;
+
+                        if (!firstCenter) firstCenter = coords;
+
+                        const evento = getVal(item, ['name']) ?? '';
+                        const inicio = getVal(item, ['start']) ?? '';
+                        const fim = getVal(item, ['end']) ?? '';
+
+                        const m = L.marker(coords).addTo(map);
+                        m.bindPopup(`
+                            <b>Evento:</b> ${evento}<br>
+                            <b>Início:</b> ${inicio}<br>
+                            <b>Fim:</b> ${fim}
+                        `);
+                        markers.push(m);
+                    });
+
+                    if (!firstCenter) {
+                        setStatus('Nenhum ponto válido encontrado nos dados.');
+                        return;
+                    }
+
+                    map.setView(firstCenter, 15);
+                    setStatus(`Carregado ${markers.length} ponto(s).`);
+
+                })
+                .catch((err) => {
+                    console.error(err);
+                    setStatus('Erro ao buscar dados: ' + err.message + '.');
+                });
+        }
+    </script>
+</body>
+
+</html>
